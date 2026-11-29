@@ -737,7 +737,7 @@ end
 -- Adding
 -------------------------------------------------
 local COPIED = { "source", "show", "unit", "kind", "mine", "combat", "group", "hostileTarget",
-                 "inRange", "display", "countdown", "stacks", "glow", "sound", "color" }
+                 "inRange", "notOnTarget", "display", "countdown", "stacks", "glow", "sound", "color" }
 
 -- The entry for an item (not stored), or nil when the client refuses it
 function VB:BuildTemplateAura(item)

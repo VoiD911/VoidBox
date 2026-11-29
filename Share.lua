@@ -269,6 +269,7 @@ local function CleanAura(a)
     clean.group = OneOf(a.group, { "any", "group", "raid" }, "any")
     clean.hostileTarget = Bool(a.hostileTarget) or false
     clean.inRange = Bool(a.inRange) or false
+    clean.notOnTarget = Bool(a.notOnTarget) or false
     clean.kind = OneOf(a.kind, { "HELPFUL", "HARMFUL" }, "HELPFUL")
     clean.show = OneOf(a.show, { "present", "missing", "expiring" }, "present")
     clean.expire = math.floor(Num(a.expire, 1, 60) or 5)

@@ -176,6 +176,12 @@ function VB:CreateConfigFrame()
     VB:ShowConfigTab("bindings")
     -- Aura placement previews only live while the Auras tab is on screen
     configFrame:HookScript("OnHide", function() VB:SetScreenAuraPreview(false) end)
+    -- Reopened on the Auras tab: back to placing
+    configFrame:HookScript("OnShow", function()
+        if configFrame.aurasContent and configFrame.aurasContent:IsShown() then
+            VB:SetScreenAuraPreview(true)
+        end
+    end)
     
     if VB.tocVersion > 0 and VB.tocVersion < 100000 then
         -- Classic clients call CloseSpecialWindows when the spellbook opens,
@@ -191,7 +197,8 @@ function VB:CreateConfigFrame()
                 self:SetPropagateKeyboardInput(true)
             end
         end)
-        configFrame:SetScript("OnShow", function(self) self:SetPropagateKeyboardInput(true) end)
+        -- Hooked, not set: the Auras preview hook above also runs on show
+        configFrame:HookScript("OnShow", function(self) self:SetPropagateKeyboardInput(true) end)
     else
         tinsert(UISpecialFrames, "VoidBoxConfig")
     end
@@ -1872,6 +1879,19 @@ function VB:CreateScreenAurasTab()
     rangeCB:SetScript("OnClick", function(self) Change("inRange", self:GetChecked() and true or false) end)
     editor.rangeCB = rangeCB
 
+    -- "Spell usable" only: quiet while my debuff from that spell is on the target
+    local notOnTargetCB = CreateFrame("CheckButton", nil, editor, "UICheckButtonTemplate")
+    notOnTargetCB:SetPoint("TOPLEFT", 310, -283)
+    notOnTargetCB.text:SetText(L["AURA_NOT_ON_TARGET"])
+    notOnTargetCB:SetScript("OnClick", function(self) Change("notOnTarget", self:GetChecked() and true or false) end)
+    notOnTargetCB:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(L["AURA_NOT_ON_TARGET_TIP"], 1, 1, 1, 1, true)
+        GameTooltip:Show()
+    end)
+    notOnTargetCB:SetScript("OnLeave", GameTooltip_Hide)
+    editor.notOnTargetCB = notOnTargetCB
+
     -- === Duplicate / share this aura ===
     local dupBtn = CreateFrame("Button", nil, editor, "UIPanelButtonTemplate")
     dupBtn:SetSize(110, 22)
@@ -2115,6 +2135,8 @@ function VB:RefreshScreenAurasTab()
     editor.rangeCB:SetChecked(entry.inRange)
     -- Range needs a spell to measure with
     editor.rangeCB:SetShown(not isType)
+    editor.notOnTargetCB:SetChecked(entry.notOnTarget)
+    editor.notOnTargetCB:SetShown(isUsable)
     editor.loading = false
     editor:Show()
 end

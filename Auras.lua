@@ -292,6 +292,23 @@ local function ResolveIDs(entry)
     return ids, VB:GetSpellName(entry.spellID), names
 end
 
+-- Spells whose debuff carries an ID of its own (Retail): spell -> debuff IDs.
+-- Elsewhere the debuff has the spell's ID, ranks found by name.
+local DEBUFF_IDS = {
+    [1822] = { 155722 },    -- Rake
+    [8921] = { 164812 },    -- Moonfire
+    [93402] = { 164815 },   -- Sunfire
+}
+
+-- "Spell usable" with entry.notOnTarget: the debuff the spell leaves on the
+-- target, { ids, names }, or nil
+local function DebuffOf(entry)
+    if not (IsUsableEntry(entry) and entry.notOnTarget and entry.spellID) then return nil end
+    local ids, _, names = ResolveIDs({ source = "spell", spellID = entry.spellID,
+                                       also = DEBUFF_IDS[entry.spellID] })
+    return { ids = ids, names = names }
+end
+
 -- Frames hung on a container that owns an aura group must refuse untrusted
 -- layout scripts; this template is how addons opt in. Absent elsewhere.
 local function SafeFrame(parent)
@@ -630,12 +647,12 @@ local function NewAuraContainer(w)
     return c
 end
 
-local function FinishContainer(c, w)
+local function FinishContainer(c, w, unit, candidate)
     pcall(c.SetAuraGroupMaxFrameCount, c, GROUP_KEY, 1)
-    pcall(c.SetAuraGroupCandidateFilters, c, GROUP_KEY, CandidateOf(w))
+    pcall(c.SetAuraGroupCandidateFilters, c, GROUP_KEY, candidate or CandidateOf(w))
     pcall(c.SetEnabled, c, true)
     c:Show()
-    pcall(c.SetUnit, c, w.entry.unit)
+    pcall(c.SetUnit, c, unit or w.entry.unit)
     pcall(c.UpdateAllAuras, c)
 end
 
@@ -714,15 +731,16 @@ local function BuildPresentContainer(w)
 end
 
 -- missing: the client sizes the container, a clip hung on its right edge
--- holds the display (see the header)
-local function BuildMissingContainer(w)
+-- holds the display (see the header). Returns the container and the clip,
+-- not finished yet.
+local function MissingClip(w, filter)
     local entry, holder = w.entry, w.holder
     local c = NewAuraContainer(w)
     if not c then return nil end
 
     local m = GlowMargin(entry)
     local width = entry.size + 1 + 2 * m
-    local added = pcall(c.AddAuraGroup, c, GROUP_KEY, FilterOf(entry), {
+    local added = pcall(c.AddAuraGroup, c, GROUP_KEY, filter, {
         maxFrameCount = 1,
         layout = { elementWidth = width, elementHeight = entry.size },
         initializeFrame = function(button)
@@ -743,10 +761,28 @@ local function BuildMissingContainer(w)
     clip:SetClipsChildren(true)
     clip:SetPoint("TOPLEFT", c, "TOPRIGHT", -1 - m, m)
     clip:SetPoint("BOTTOMRIGHT", holder, "BOTTOMRIGHT", m, -m)
-    CreateVisual(clip, holder, entry)
-    w.clip = clip
+    return c, clip
+end
 
+local function BuildMissingContainer(w)
+    local c, clip = MissingClip(w, FilterOf(w.entry))
+    if not c then return nil end
+    CreateVisual(clip, w.holder, w.entry)
+    w.clip = clip
     FinishContainer(c, w)
+    return c
+end
+
+-- "Spell usable" unless the target has my debuff: the addon shows the display
+-- while the spell is usable, and it sits in a missing clip on the target's
+-- debuff, so the client hides it while the debuff is up, in combat too
+local function BuildDebuffGate(w)
+    local c, clip = MissingClip(w, "HARMFUL|PLAYER")
+    if not c then return nil end
+    w.lua:SetParent(clip)
+    w.lua:SetAllPoints(w.holder)
+    w.clip = clip
+    FinishContainer(c, w, "target", { includeSpellIDs = w.debuff.ids })
     return c
 end
 
@@ -808,7 +844,8 @@ end
 -------------------------------------------------
 local function BuildLuaDisplay(w)
     local entry = w.entry
-    local f = CreateFrame("Frame", nil, w.holder)
+    -- Safe: it may end up in a debuff gate's clip, hung on a container
+    local f = SafeFrame(w.holder)
     f:SetAllPoints()
     f:Hide()
     if entry.display == "bar" and entry.show == "present" then
@@ -942,6 +979,20 @@ local function ReadAura(w)
     return false
 end
 
+-- My debuff on the target (no gate container): true / false, nil when hidden
+local function TargetHasDebuff(w)
+    if not UnitExists("target") then return false end
+    local auras = VB:GetAuras("target", "HARMFUL PLAYER")
+    for _, a in ipairs(auras) do
+        local ok, match = pcall(function()
+            return (a.spellId and w.debuff.ids[a.spellId]) or (a.name and w.debuff.names[a.name])
+        end)
+        if not ok then return nil end
+        if match then return true end
+    end
+    return false
+end
+
 local function CostSaysActive(w)
     local probe = COST_PROBES[w.entry.spellID]
     if not probe or w.entry.unit ~= "player" or IsType(w.entry) or IsUsableEntry(w.entry) then return nil end
@@ -1024,6 +1075,8 @@ local function UpdateWatcher(w)
 
     -- Out of the chosen form the aura is not wanted at all
     if shown ~= nil and not ConditionsOK(entry) then shown = false end
+    -- Usable, but my debuff is already on the target (the gate does it in a container)
+    if shown and w.debuff and not w.gate and TargetHasDebuff(w) then shown = false end
 
     if w.lua and shown ~= nil then
         if shown and entry.show ~= "missing" then
@@ -1081,6 +1134,7 @@ function VB:RebuildScreenAuras()
         RemoveGameSounds(w)
         w.holder:Hide()
         if w.container then pcall(w.container.SetEnabled, w.container, false) end
+        if w.gate then pcall(w.gate.SetEnabled, w.gate, false) end
     end
     wipe(watchers)
 
@@ -1100,6 +1154,8 @@ function VB:RebuildScreenAuras()
                 end
             end
             if not w.container then w.lua = BuildLuaDisplay(w) end
+            w.debuff = DebuffOf(entry)
+            if w.debuff and VB:HasAuraContainers() then w.gate = BuildDebuffGate(w) end
             w.gameSounds = RegisterGameSounds(w)
             watchers[#watchers + 1] = w
         end
@@ -1175,6 +1231,13 @@ function VB:RefreshScreenAuraIDs()
                 w.gameSounds = RegisterGameSounds(w)
             end
         end
+        if w.debuff then
+            w.debuff = DebuffOf(w.entry)
+            if w.gate then
+                pcall(w.gate.SetAuraGroupCandidateFilters, w.gate, GROUP_KEY, { includeSpellIDs = w.debuff.ids })
+                pcall(w.gate.UpdateAllAuras, w.gate)
+            end
+        end
     end
     SaveSoundIDs()
 end
@@ -1183,7 +1246,12 @@ end
 -- The live display is hidden meanwhile so it does not stack on the preview.
 function VB:SetScreenAuraPreview(on)
     VB._screenAuraPreview = on and true or false
+    -- Above everything while placing (config window, raid frames, other
+    -- addons' mouse-enabled frames would otherwise take the click)
+    local strata = VB._screenAuraPreview and "FULLSCREEN_DIALOG" or "MEDIUM"
+    for _, f in pairs(groupFrames) do f:SetFrameStrata(strata) end
     for _, w in ipairs(watchers) do
+        w.holder:SetFrameStrata(strata)
         w.holder.preview:SetShown(VB._screenAuraPreview)
         w.holder:EnableMouse(VB._screenAuraPreview)
         if w.container then w.container:SetShown(not VB._screenAuraPreview) end
@@ -1212,6 +1280,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
             if w.container and w.entry.unit == unit then
                 pcall(w.container.UpdateAllAuras, w.container)
             end
+            if w.gate and unit == "target" then pcall(w.gate.UpdateAllAuras, w.gate) end
         end
     end
     UpdateHolders()
