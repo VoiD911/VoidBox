@@ -1,5 +1,19 @@
 # VoidBox
 
+## v2.9.0 (2026-11-28)
+
+- **Screen auras: "Target lacks my debuff".** A new option for "spell usable"
+  auras: the aura stays hidden while your own debuff from that spell is on the
+  target, so Rake or Rip only lights up when it is worth casting. Where the
+  game hides target auras in combat (WoW Forever, Retail), the game itself
+  hides the icon, so it works in combat too.
+- **Fix: dragging screen auras into place.** While the Auras tab is open the
+  previews now sit above every other frame, so raid frames, action bars or
+  other addons can no longer take the click.
+- **Fix: reopening the config on the Auras tab** now lets you move the auras
+  straight away, without switching tabs first (Classic clients and WoW
+  Forever).
+
 ## v2.8.2 (2026-11-27)
 
 - **Fix: keyboard bindings on the backslash key.** A binding on `\` (alone or
