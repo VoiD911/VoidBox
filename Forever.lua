@@ -187,6 +187,16 @@ VB.FOREVER_HEAL_BUFF_BASE_IDS = {
     974,   -- Earth Shield
     33763, -- Lifebloom (BCC only; ignored where the ID does not exist)
     33076, -- Prayer of Mending (BCC only)
+    401859, -- Prayer of Mending (Forever: level 40 talent)
+}
+
+-- Forever's Prayer of Mending: the ward left on the target has its own ID per
+-- rank, different from the spell cast, so the spellbook walk below cannot find
+-- it. Listed only on Forever: on Retail the same numbers may be other spells.
+-- Wowhead (Forever), 2026-12-04; not yet seen in game.
+VB.FOREVER_HEAL_BUFF_AURA_IDS = {
+    401877, 1240848, 1240849,   -- ward, ranks 1-3 ("lasts 30 sec after each jump")
+    401863, 1313379, 1313381,   -- ward variant ("lasts until cancelled")
 }
 
 -- Filled at login: localized spell name -> true
@@ -302,6 +312,9 @@ function VB:BuildHealBuffIDSet()
     for id in pairs(VB.healBuffSpellIDs) do ids[id] = true end
     -- The dropped IDs themselves: all a rank-less (Retail) client needs
     for id in pairs(VB.customBuffIDSet) do ids[id] = true end
+    if VB.isForever then
+        for _, id in ipairs(VB.FOREVER_HEAL_BUFF_AURA_IDS) do ids[id] = true end
+    end
 
     if VB.hasRankedSpellbook and (next(VB.healBuffNames) or next(VB.customBuffNames)) then
         local found = 0

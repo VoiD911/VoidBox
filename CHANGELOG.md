@@ -1,5 +1,12 @@
 # VoidBox
 
+## v2.9.1 (2026-12-04)
+
+- **Fix: Prayer of Mending on WoW Forever.** The level 40 priest talent now
+  shows in the HoT row, on the target and on each player it jumps to; before,
+  none of its Forever spell IDs were known (reported on CurseForge).
+- Retail 12.1.7 interface.
+
 ## v2.9.0 (2026-11-28)
 
 - **Screen auras: "Target lacks my debuff".** A new option for "spell usable"
