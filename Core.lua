@@ -69,6 +69,7 @@ VB.defaults = {
     hideExhaustionDebuffs = true,
     hideBoostedRest = true,         -- Forever's rested-XP debuff
     showDispelHighlight = true,
+    showHealPrediction = true,
     showEatDrink = true,
     showTooltipBindings = true,
     keepGroupsTogether = false,
@@ -239,6 +240,7 @@ VB.profileKeys = {
     "showDebuffs", "showBuffs",
     "debuffIconSize", "buffIconSize",
     "showDispelHighlight",
+    "showHealPrediction",
     "showEatDrink",
     "showTooltipBindings",
     "keepGroupsTogether",
