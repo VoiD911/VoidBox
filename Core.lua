@@ -191,6 +191,7 @@ eventFrame:SetScript("OnEvent", function(self, event, ...)
     elseif event == "GROUP_ROSTER_UPDATE" then
         VB:OnGroupRosterUpdate()
     elseif event == "UNIT_PET" then
+        -- In combat this only refreshes the boxes; the layout waits
         if VB.config.showPetFrame then VB:UpdatePetFrame() end
     elseif event == "PLAYER_SPECIALIZATION_CHANGED"
         or event == "PLAYER_TALENT_UPDATE"
@@ -769,6 +770,7 @@ function VB:CreateMainFrame()
         self:StopMovingOrSizing()
         local point, _, relPoint, x, y = self:GetPoint()
         VB.config.position = { point = point, relPoint = relPoint, x = x, y = y }
+        if VB.config.showPetFrame then VB:UpdatePetFrame() end
     end)
     
     VB.frames.main = main
@@ -803,6 +805,7 @@ function VB:CreateMainFrame()
         main:StopMovingOrSizing()
         local point, _, relPoint, x, y = main:GetPoint()
         VB.config.position = { point = point, relPoint = relPoint, x = x, y = y }
+        if VB.config.showPetFrame then VB:UpdatePetFrame() end
     end)
     handle:SetScript("OnClick", function(_, btn)
         if btn == "RightButton" then
@@ -827,6 +830,85 @@ function VB:CreateMainFrame()
 end
 
 -------------------------------------------------
+-- Boxes during combat
+--
+-- Unit boxes are secure buttons: in combat the client refuses any Show, Hide,
+-- SetPoint or SetAttribute("unit") an addon makes on them, and on the frames
+-- that hold them. So nothing is laid out in combat. Instead:
+--   * each box keeps one unit token for good ("party3", "raidpet7");
+--   * out of combat, boxes are also placed for units that are not there yet;
+--   * a state driver lets the client itself show a box when its unit appears
+--     and hide it when the unit goes, in combat too (as in TargetFrame.lua);
+--   * what a box displays is not protected, so it is refreshed at any time.
+-- Boxes never move in combat: a departure leaves a gap, and everything is
+-- sorted again when combat ends (VB.pendingUpdate).
+-------------------------------------------------
+
+-- Let the client show or hide a frame from a macro condition; nil gives the
+-- frame back to plain Show/Hide. Out of combat only.
+function VB:SetVisibility(frame, condition)
+    if frame._vbVisibility == condition then return end
+    frame._vbVisibility = condition
+    if condition then
+        RegisterStateDriver(frame, "visibility", condition)
+    else
+        UnregisterStateDriver(frame, "visibility")
+    end
+end
+
+local function ParkButton(button)
+    VB:SetVisibility(button, nil)
+    button:Hide()
+end
+
+local PARTY_UNITS = { "player", "party1", "party2", "party3", "party4" }
+
+-- outsideRaid: party tokens also exist inside a raid (the player's own
+-- subgroup), where the raid boxes already show those players.
+local function UnitCondition(unit, outsideRaid)
+    local prefix = outsideRaid and "[group:raid] hide; " or ""
+    if unit == "player" then return prefix .. "show" end
+    return prefix .. "[@" .. unit .. ",exists] show; hide"
+end
+
+local function UnitIsThere(unit)
+    return unit == "player" or VB:SafeBool(UnitExists(unit))
+end
+
+-- Tokens to keep a box ready for, besides the units already there: the whole
+-- party, or in a raid the rest of the last group of five plus one more group.
+local function SpareUnits(present)
+    local seen, spare = {}, {}
+    for _, unit in ipairs(present) do seen[unit] = true end
+    if VB.groupType == "raid" then
+        for i = 1, math.min(40, math.ceil(#present / 5) * 5 + 5) do
+            if not seen["raid" .. i] then spare[#spare + 1] = "raid" .. i end
+        end
+    else
+        for _, unit in ipairs(PARTY_UNITS) do
+            if not seen[unit] then spare[#spare + 1] = unit end
+        end
+    end
+    return spare
+end
+
+-- Raid indexes shift when someone leaves, and a pet can be replaced by
+-- another: the same box may now stand for somebody else. Roster events come in
+-- bursts, hence one pass on the next frame.
+function VB:RefreshShownUnits()
+    if VB._refreshShownPending then return end
+    VB._refreshShownPending = true
+    C_Timer.After(0, function()
+        VB._refreshShownPending = false
+        for _, group in ipairs({ VB.unitButtons, VB.tankButtons, VB.petButtons }) do
+            for _, button in pairs(group) do
+                if button:IsShown() then VB:RefreshButtonUnit(button) end
+            end
+        end
+    end)
+end
+
+-------------------------------------------------
 -- Update All Frames
 -------------------------------------------------
 function VB:UpdateAllFrames()
@@ -835,42 +917,52 @@ function VB:UpdateAllFrames()
     if InCombatLockdown() then
         VB:Debug("UpdateAllFrames delayed - in combat")
         VB.pendingUpdate = true
+        VB:RefreshShownUnits()
         return
     end
     
     -- The target frame is useful while levelling, even with the group hidden.
     VB:UpdateTargetFrame()
 
-    -- Hide when solo
-    if VB.config.hideWhenSolo and VB.groupType == "solo" then
-        if VB.frames.main then VB.frames.main:Hide() end
-        if VB.frames.handle then VB.frames.handle:Hide() end
-        if VB.frames.tankFrame then VB.frames.tankFrame:Hide() end
-        if VB.frames.petFrame then VB.frames.petFrame:Hide() end
-        return
+    -- Hide when solo: left to the client, so that joining a group during
+    -- combat brings the frames up. The boxes are laid out all the same.
+    local main = VB.frames.main
+    if VB.config.hideWhenSolo then
+        VB:SetVisibility(main, "[group] show; hide")
+        main:SetShown(VB.groupType ~= "solo")
     else
-        if VB.frames.main then VB.frames.main:Show() end
-        if VB.frames.handle and not VB.config.locked then VB.frames.handle:Show() end
+        VB:SetVisibility(main, nil)
+        main:Show()
     end
-    
-    for _, button in pairs(VB.unitButtons) do
-        button:Hide()
-    end
+    if VB.frames.handle and not VB.config.locked then VB.frames.handle:Show() end
     
     local units, isGrouped = VB:GetUnitsToDisplay()
-    
-    local col, row = 0, 0
     local groupSize = VB.config.maxColumns or 5
-    -- Compute scaled frame size
-    local sw = (VB.config.scaleWidth or 100) / 100
-    local sh = (VB.config.scaleHeight or 100) / 100
     local width, height = VB:GetFrameSize()
     local spacing = VB.config.frameSpacing or 2
     local vertical = VB.config.orientation == "VERTICAL"
+    local used = {}
+
+    -- line = row (horizontal) or column (vertical), pos = place in it, from 0
+    local function place(unit, line, pos, outsideRaid)
+        local button = VB:GetOrCreateUnitButton(unit)
+        VB:ResizeUnitButton(button)
+        local col, row = pos, line
+        if vertical then col, row = line, pos end
+        button:ClearAllPoints()
+        button:SetPoint("TOPLEFT", VB.frames.container, "TOPLEFT",
+            col * (width + spacing), -row * (height + spacing))
+        VB:SetVisibility(button, UnitCondition(unit, outsideRaid))
+        local shown = not outsideRaid and UnitIsThere(unit)
+        button:SetShown(shown)
+        VB:PrimeAuraContainers(button)
+        if shown then VB:RefreshButtonUnit(button) end
+        used[unit] = true
+    end
     
-    local totalUnits = 0
-    local maxGroupLen = 0
-    local numGroups = 0
+    -- Lines and longest line of the units present: the size of the main frame.
+    -- Spare boxes go past it.
+    local lines, longest = 0, 0
     
     if isGrouped then
         -- Layout by raid subgroups
@@ -880,92 +972,50 @@ function VB:UpdateAllFrames()
         for sg in pairs(units) do table.insert(sortedGroups, sg) end
         table.sort(sortedGroups)
         
-        numGroups = #sortedGroups
-        local groupIdx = 0
-        
+        local present = {}
         for _, sg in ipairs(sortedGroups) do
-            local grpUnits = units[sg]
-            for memberIdx, unit in ipairs(grpUnits) do
-                totalUnits = totalUnits + 1
-                local button = VB:GetOrCreateUnitButton(unit, totalUnits)
-                VB:ResizeUnitButton(button)
-                
-                local x, y
-                if vertical then
-                    -- Group = column, members = rows
-                    x = groupIdx * (width + spacing)
-                    y = -(memberIdx - 1) * (height + spacing)
-                else
-                    -- Group = row, members = columns
-                    x = (memberIdx - 1) * (width + spacing)
-                    y = -groupIdx * (height + spacing)
-                end
-                
-                button:ClearAllPoints()
-                button:SetPoint("TOPLEFT", VB.frames.container, "TOPLEFT", x, y)
-                button:Show()
-                VB:UpdateUnitButton(button)
+            for i, unit in ipairs(units[sg]) do
+                place(unit, lines, i - 1)
+                present[#present + 1] = unit
             end
-            if #grpUnits > maxGroupLen then maxGroupLen = #grpUnits end
-            groupIdx = groupIdx + 1
+            longest = math.max(longest, #units[sg])
+            lines = lines + 1
         end
-        
-        -- Resize main frame
-        if vertical then
-            VB.frames.main:SetSize(
-                numGroups * (width + spacing) - spacing,
-                maxGroupLen * (height + spacing) - spacing
-            )
-        else
-            VB.frames.main:SetSize(
-                maxGroupLen * (width + spacing) - spacing,
-                numGroups * (height + spacing) - spacing
-            )
+        -- The subgroup of someone who is not there yet is unknown: groups of
+        -- five after the last one
+        for i, unit in ipairs(SpareUnits(present)) do
+            place(unit, lines + math.floor((i - 1) / 5), (i - 1) % 5)
         end
     else
-        -- Original flat layout
+        -- Flat layout: groupSize boxes per line
         for i, unit in ipairs(units) do
-            local button = VB:GetOrCreateUnitButton(unit, i)
-            VB:ResizeUnitButton(button)
-            
-            local x, y
-            if vertical then
-                x = col * (width + spacing)
-                y = -row * (height + spacing)
-                row = row + 1
-                if row >= groupSize then
-                    row = 0
-                    col = col + 1
-                end
-            else
-                x = col * (width + spacing)
-                y = -row * (height + spacing)
-                col = col + 1
-                if col >= groupSize then
-                    col = 0
-                    row = row + 1
-                end
-            end
-            
-            button:ClearAllPoints()
-            button:SetPoint("TOPLEFT", VB.frames.container, "TOPLEFT", x, y)
-            button:Show()
-            VB:UpdateUnitButton(button)
+            place(unit, math.floor((i - 1) / groupSize), (i - 1) % groupSize)
         end
-        
-        local totalCols, totalRows
-        if vertical then
-            totalRows = math.min(#units, groupSize)
-            totalCols = math.max(1, math.ceil(#units / groupSize))
-        else
-            totalCols = math.min(#units, groupSize)
-            totalRows = math.max(1, math.ceil(#units / groupSize))
+        for i, unit in ipairs(SpareUnits(units)) do
+            local n = #units + i - 1
+            place(unit, math.floor(n / groupSize), n % groupSize)
         end
-        VB.frames.main:SetSize(
-            totalCols * (width + spacing) - spacing,
-            totalRows * (height + spacing) - spacing
-        )
+        lines = math.ceil(#units / groupSize)
+        longest = math.min(#units, groupSize)
     end
+
+    -- A raid that turns into a party, or is left, during combat: the party
+    -- boxes take over at the top of the frame
+    if VB.groupType == "raid" then
+        for i, unit in ipairs(PARTY_UNITS) do
+            place(unit, math.floor((i - 1) / groupSize), (i - 1) % groupSize, true)
+        end
+    end
+
+    -- Left over from another group size or type
+    for unit, button in pairs(VB.unitButtons) do
+        if not used[unit] then ParkButton(button) end
+    end
+    
+    lines, longest = math.max(1, lines), math.max(1, longest)
+    local cols, rows = longest, lines
+    if vertical then cols, rows = lines, longest end
+    main:SetSize(cols * (width + spacing) - spacing, rows * (height + spacing) - spacing)
     
     -- Update tank frame if enabled
     VB:UpdateTankFrame()
@@ -1005,12 +1055,12 @@ function VB:GetUnitsToDisplay()
         local groups = {}
         for _, unit in ipairs(units) do
             local subgroup = 1
-            if UnitExists(unit) then
-                local raidIndex = UnitInRaid(unit)
-                if raidIndex then
-                    local _, _, sg = GetRaidRosterInfo(raidIndex + 1)
-                    if sg then subgroup = sg end
-                end
+            -- "raid7" is entry 7 of the roster. (This used to ask UnitInRaid and
+            -- add 1, which read the subgroup of the next player.)
+            local raidIndex = tonumber(unit:match("^raid(%d+)$"))
+            if raidIndex then
+                local _, _, sg = GetRaidRosterInfo(raidIndex)
+                if sg then subgroup = sg end
             end
             if not groups[subgroup] then groups[subgroup] = {} end
             table.insert(groups[subgroup], unit)
@@ -1157,6 +1207,7 @@ function VB:GetOrCreateTankButton(unit, index)
     end
     VB.tankButtonCount = VB.tankButtonCount + 1
     local button = VB:CreateUnitButton(unit, 1000 + VB.tankButtonCount)
+    VB:RefreshButtonOnShow(button)
     -- Re-parent to tank container
     button:SetParent(VB.frames.tankFrame.container)
     VB.tankButtons[key] = button
@@ -1164,6 +1215,10 @@ function VB:GetOrCreateTankButton(unit, index)
 end
 
 function VB:UpdateTankFrame()
+    if InCombatLockdown() then
+        VB.pendingUpdate = true
+        return
+    end
     if not VB.frames.tankFrame then
         VB:CreateTankFrame()
     end
@@ -1172,12 +1227,12 @@ function VB:UpdateTankFrame()
     
     -- Hide all tank buttons first
     for _, btn in pairs(VB.tankButtons) do
-        btn:Hide()
+        ParkButton(btn)
     end
     
     -- If disabled or solo, hide the frame
     if not VB.config.showTankFrame or VB.groupType == "solo" then
-        tf:Hide()
+        ParkButton(tf)
         return
     end
     
@@ -1194,13 +1249,11 @@ function VB:UpdateTankFrame()
     end
     
     if #tanks == 0 then
-        tf:Hide()
+        ParkButton(tf)
         return
     end
     
     -- Compute sizes
-    local sw = (VB.config.scaleWidth or 100) / 100
-    local sh = (VB.config.scaleHeight or 100) / 100
     local width, height = VB:GetFrameSize()
     local spacing = VB.config.frameSpacing or 2
     
@@ -1210,8 +1263,9 @@ function VB:UpdateTankFrame()
         VB:ResizeUnitButton(button)
         button:ClearAllPoints()
         button:SetPoint("TOPLEFT", tf.container, "TOPLEFT", 0, -(i - 1) * (height + spacing))
+        VB:SetVisibility(button, UnitCondition(unit))
         button:Show()
-        VB:UpdateUnitButton(button)
+        VB:RefreshButtonUnit(button)
     end
     
     -- Resize tank frame to fit
@@ -1222,6 +1276,7 @@ function VB:UpdateTankFrame()
     tf:EnableMouse(not VB.config.locked)
     if tf.handle then tf.handle:SetShown(not VB.config.locked) end
 
+    VB:SetVisibility(tf, "[group] show; hide")
     tf:Show()
 end
 
@@ -1243,15 +1298,8 @@ end
 function VB:CreatePetFrame()
     if VB.frames.petFrame then return end
 
-    local pf = CreateFrame("Frame", "VoidBoxPetFrame", UIParent, "BackdropTemplate")
+    local pf = CreateFrame("Frame", "VoidBoxPetFrame", UIParent)
     pf:SetSize(80, 55)
-    pf:SetBackdrop({
-        bgFile = "Interface\\Buttons\\WHITE8x8",
-        edgeFile = "Interface\\Buttons\\WHITE8x8",
-        edgeSize = 1,
-    })
-    pf:SetBackdropColor(0.05, 0.05, 0.05, 0.6)
-    pf:SetBackdropBorderColor(0.4, 0.2, 0.6, 0.8)
     pf:SetClampedToScreen(true)
     pf:SetMovable(true)
     pf:EnableMouse(true)
@@ -1273,20 +1321,38 @@ function VB:CreatePetFrame()
         self:StopMovingOrSizing()
         local point, _, relPoint, x, y = self:GetPoint()
         VB.config.petFramePosition = { point = point, relPoint = relPoint, x = x, y = y }
+        VB:UpdatePetFrame()
     end)
 
+    -- Background, label and handle live on their own frame. It holds no secure
+    -- button, so unlike pf it can still be shown and resized in combat, when
+    -- pets come and go (FitPetBackground).
+    local bg = CreateFrame("Frame", nil, pf, "BackdropTemplate")
+    bg:SetFrameLevel(pf:GetFrameLevel())
+    bg:SetPoint("TOPLEFT")
+    bg:SetSize(80, 55)
+    bg:SetBackdrop({
+        bgFile = "Interface\\Buttons\\WHITE8x8",
+        edgeFile = "Interface\\Buttons\\WHITE8x8",
+        edgeSize = 1,
+    })
+    bg:SetBackdropColor(0.05, 0.05, 0.05, 0.6)
+    bg:SetBackdropBorderColor(0.4, 0.2, 0.6, 0.8)
+    bg:Hide()
+    pf.bg = bg
+
     -- Label
-    local label = pf:CreateFontString(nil, "OVERLAY")
+    local label = bg:CreateFontString(nil, "OVERLAY")
     label:SetFont(VB.config.font, 8, "OUTLINE")
-    label:SetPoint("BOTTOM", pf, "TOP", 0, 1)
+    label:SetPoint("BOTTOM", bg, "TOP", 0, 1)
     label:SetText("|cFF9966FFPETS|r")
     pf.label = label
 
     -- Drag handle (visible when unlocked)
-    local handle = CreateFrame("Frame", nil, pf, "BackdropTemplate")
+    local handle = CreateFrame("Frame", nil, bg, "BackdropTemplate")
     handle:SetHeight(14)
-    handle:SetPoint("TOPLEFT", pf, "TOPLEFT", 0, 14)
-    handle:SetPoint("TOPRIGHT", pf, "TOPRIGHT", 0, 14)
+    handle:SetPoint("TOPLEFT", bg, "TOPLEFT", 0, 14)
+    handle:SetPoint("TOPRIGHT", bg, "TOPRIGHT", 0, 14)
     handle:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8x8",
         edgeFile = "Interface\\Buttons\\WHITE8x8",
@@ -1303,6 +1369,7 @@ function VB:CreatePetFrame()
         pf:StopMovingOrSizing()
         local point, _, relPoint, x, y = pf:GetPoint()
         VB.config.petFramePosition = { point = point, relPoint = relPoint, x = x, y = y }
+        VB:UpdatePetFrame()
     end)
     handle:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -1329,80 +1396,151 @@ function VB:CreatePetFrame()
     VB.frames.petFrame = pf
 end
 
-function VB:GetOrCreatePetButton(unit, index)
-    local key = "pet" .. index
-    if VB.petButtons[key] then
-        VB.petButtons[key].unit = unit
-        VB.petButtons[key]:SetAttribute("unit", unit)
-        return VB.petButtons[key]
+-- Background around the pet boxes on screen; hidden with the last one
+local function FitPetBackground()
+    local pf = VB.frames.petFrame
+    if not pf or not pf._boxHeight then return end
+    local top, bottom
+    for _, button in pairs(VB.petButtons) do
+        if button:IsShown() and button._vbOffset then
+            top = math.max(top or button._vbOffset, button._vbOffset)
+            bottom = math.min(bottom or button._vbOffset, button._vbOffset)
+        end
     end
+    pf.bg:SetShown(top ~= nil)
+    if top then
+        pf.bg:ClearAllPoints()
+        pf.bg:SetPoint("TOPLEFT", pf, "TOPLEFT", 0, top)
+        pf.bg:SetSize(pf._boxWidth, top - bottom + pf._boxHeight)
+    end
+end
+
+-- One box per pet token, for good (see "Boxes during combat")
+function VB:GetOrCreatePetButton(unit)
+    local button = VB.petButtons[unit]
+    if button then return button end
     VB.petButtonCount = VB.petButtonCount + 1
-    local button = VB:CreateUnitButton(unit, 2000 + VB.petButtonCount)
+    button = VB:CreateUnitButton(unit, 2000 + VB.petButtonCount)
     -- Re-parent to pet container
     button:SetParent(VB.frames.petFrame.container)
-    VB.petButtons[key] = button
+    VB:RefreshButtonOnShow(button)
+    button:HookScript("OnShow", FitPetBackground)
+    button:HookScript("OnHide", FitPetBackground)
+    VB.petButtons[unit] = button
     return button
 end
 
+-- Raid members worth a spare pet box. In a party everyone gets one.
+local PET_CLASSES = { HUNTER = true, WARLOCK = true, DEATHKNIGHT = true, MAGE = true }
+
+local function KeepsPet(unit)
+    local ok, class = pcall(function() return select(2, UnitClass(unit)) end)
+    if not ok or (issecretvalue and issecretvalue(class)) then return false end
+    return class ~= nil and PET_CLASSES[class] == true
+end
+
 function VB:UpdatePetFrame()
+    if InCombatLockdown() then
+        VB.pendingUpdate = true
+        VB:RefreshShownUnits()
+        return
+    end
     if not VB.frames.petFrame then
         VB:CreatePetFrame()
     end
 
     local pf = VB.frames.petFrame
 
-    -- Hide all pet buttons first
-    for _, btn in pairs(VB.petButtons) do
-        btn:Hide()
-    end
-
-    -- Shown solo too: a hunter or warlock heals their pet while levelling.
-    -- "Hide when solo" still hides it, with the rest, in UpdateAllFrames.
     if not VB.config.showPetFrame then
-        pf:Hide()
+        for _, button in pairs(VB.petButtons) do ParkButton(button) end
+        ParkButton(pf)
         return
     end
 
-    -- Find pet units
-    local pets = {}
-    local allUnits = VB:GetUnitsFlat()
-    for _, unit in ipairs(allUnits) do
+    -- Pets there now, in their owners' order, then boxes for pets that may be
+    -- summoned during combat
+    local inRaid = VB.groupType == "raid"
+    local pets, spare, seen = {}, {}, {}
+    local function consider(unit, keepSpare)
         local petUnit = GetPetUnitToken(unit)
-        if petUnit and UnitExists(petUnit) then
-            table.insert(pets, petUnit)
+        if not petUnit or seen[petUnit] then return end
+        if UnitIsThere(petUnit) then
+            pets[#pets + 1] = petUnit
+            seen[petUnit] = true
+        elseif keepSpare then
+            spare[#spare + 1] = petUnit
+            seen[petUnit] = true
         end
     end
-
-    if #pets == 0 then
-        pf:Hide()
-        return
+    for _, unit in ipairs(VB:GetUnitsFlat()) do
+        consider(unit, not inRaid or KeepsPet(unit))
+    end
+    if not inRaid then
+        for _, unit in ipairs(PARTY_UNITS) do consider(unit, true) end
     end
 
-    -- Compute sizes
-    local sw = (VB.config.scaleWidth or 100) / 100
-    local sh = (VB.config.scaleHeight or 100) / 100
     local width, height = VB:GetFrameSize()
-    local spacing = VB.config.frameSpacing or 2
+    local step = height + (VB.config.frameSpacing or 2)
+    local rows = math.max(1, #pets)
+    pf._boxWidth, pf._boxHeight = width, height
+    pf:SetSize(width, rows * step - (VB.config.frameSpacing or 2))
 
-    -- Layout pets vertically
-    for i, unit in ipairs(pets) do
-        local button = VB:GetOrCreatePetButton(unit, i)
+    -- Spare boxes go below the pets, or above when the pet frame sits on top
+    -- of the main frame: they must never appear over the group's boxes.
+    local main = VB.frames.main
+    local petBottom, mainTop = pf:GetBottom(), main and main:GetTop()
+    local growUp = petBottom ~= nil and mainTop ~= nil and petBottom >= mainTop
+
+    local function place(unit, offset, outsideRaid)
+        local button = VB:GetOrCreatePetButton(unit)
         VB:ResizeUnitButton(button)
         button:ClearAllPoints()
-        button:SetPoint("TOPLEFT", pf.container, "TOPLEFT", 0, -(i - 1) * (height + spacing))
-        button:Show()
-        VB:UpdateUnitButton(button)
+        button:SetPoint("TOPLEFT", pf.container, "TOPLEFT", 0, offset)
+        button._vbOffset = offset
+        VB:SetVisibility(button, UnitCondition(unit, outsideRaid))
+        local shown = not outsideRaid and UnitIsThere(unit)
+        button:SetShown(shown)
+        VB:PrimeAuraContainers(button)
+        if shown then VB:RefreshButtonUnit(button) end
+        seen[unit] = true
     end
 
-    -- Resize pet frame to fit
-    local totalH = #pets * (height + spacing) - spacing
-    pf:SetSize(width, totalH)
+    for i, unit in ipairs(pets) do
+        place(unit, -(i - 1) * step)
+    end
+    for i, unit in ipairs(spare) do
+        -- With no pet out, the first spare box takes the empty frame itself
+        local past = (#pets == 0) and i - 1 or i
+        if past == 0 then
+            place(unit, 0)
+        else
+            place(unit, growUp and past * step or -(rows - 1 + past) * step)
+        end
+    end
+    -- Back from raid to party during combat, like the group's boxes
+    if inRaid then
+        for i, unit in ipairs(PARTY_UNITS) do
+            place(GetPetUnitToken(unit), (growUp and 1 or -1) * (i - 1) * step, true)
+        end
+    end
+    for unit, button in pairs(VB.petButtons) do
+        if not seen[unit] then ParkButton(button) end
+    end
 
-    -- Lock state
-    pf:EnableMouse(not VB.config.locked)
+    -- Lock state. Without a pet the frame is empty: let clicks through.
+    pf:EnableMouse(not VB.config.locked and #pets > 0)
     if pf.handle then pf.handle:SetShown(not VB.config.locked) end
 
-    pf:Show()
+    -- Shown solo too: a hunter or warlock heals their pet while levelling.
+    -- "Hide when solo" still hides it, with the rest.
+    if VB.config.hideWhenSolo then
+        VB:SetVisibility(pf, "[group] show; hide")
+        pf:SetShown(VB.groupType ~= "solo")
+    else
+        VB:SetVisibility(pf, nil)
+        pf:Show()
+    end
+    FitPetBackground()
 end
 
 -------------------------------------------------

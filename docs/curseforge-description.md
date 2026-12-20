@@ -7,6 +7,7 @@ One download for **Retail (Midnight)**, **WoW Forever**, **Burning Crusade Class
 ## Unit frames and click-casting (VuhDo / Cell / Healbot style)
 
 - Solo, party and raid frames, plus optional tank, pet, target and focus frames.
+- Players and pets that join or leave during combat show on the frames at once.
 - Click-casting: drag a spell or macro from your spellbook onto a binding. Mouse buttons, wheel and keyboard, with any modifier.
 - **Friendly and hostile spells on the same binding**: Rejuvenation on a friend, Moonfire on an enemy, the game picks at click time.
 - **Downranking** on Classic clients: drop a lower rank to cast that rank.

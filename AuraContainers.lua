@@ -432,6 +432,15 @@ function VB:UpdateAuraContainers(button)
     end
 end
 
+-- Point the rows at the box's unit before that unit exists. Boxes kept for
+-- people who join in combat get their containers set up while it is allowed.
+function VB:PrimeAuraContainers(button)
+    if not button.debuffContainer then return end
+    VB:SetAuraContainersShown(button, VB.config.showDebuffs ~= false,
+                                      VB.config.showBuffs ~= false)
+    VB:UpdateAuraContainers(button)
+end
+
 function VB:SetAuraContainersShown(button, showDebuffs, showBuffs)
     if button.debuffContainer then
         button.debuffContainer:SetShown(showDebuffs)

@@ -1,5 +1,30 @@
 # VoidBox
 
+## v2.10.0 (2026-12-20)
+
+- **The frames follow the group during combat.** Someone who joins, leaves or
+  changes place in the raid, and a pet that is summoned or dismissed, now
+  shows on the frames right away instead of after the fight (requested on
+  CurseForge). The game does not let addons move these frames in combat, so a
+  departure leaves a gap and the frames are sorted again when combat ends. If
+  a party becomes a raid during combat, your own subgroup stays on screen and
+  the rest of the raid appears after the fight.
+- **Fix: a frame could show one player and heal another.** When the raid order
+  or the pets changed during combat, a frame could keep the old name, or show
+  another pet, while clicks went to the new one.
+- **Fix: pet frame left in disorder after a fight** in which a pet was
+  summoned or dismissed.
+- **Fix: "Keep groups together"** placed raid members by the subgroup of the
+  next player in the raid list.
+- **"Hide when solo"**: joining a group during combat now brings the frames up.
+- **Tracked buffs: type a buff ID or name** (Buffs tab), for buffs whose ID is
+  not the spell's; until now only a spell from the spellbook could be dropped
+  (requested on CurseForge). The list shows the IDs.
+- **WoW Forever: the new heals show in the HoT row.** Light's Vigil (reported
+  on CurseForge), Wild Growth, Riptide, Oath of Light, Divine Aegis,
+  Contingency Plan and Echo of Light were added by Forever and were not
+  tracked.
+
 ## v2.9.1 (2026-12-04)
 
 - **Fix: Prayer of Mending on WoW Forever.** The level 40 priest talent now

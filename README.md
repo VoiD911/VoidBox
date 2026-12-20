@@ -42,6 +42,8 @@ adapts itself at login:
 ## Features
 
 - Compact raid frames with health and mana bars
+- Members and pets that come or go during combat show at once (frames are
+  sorted again after the fight)
 - Click-casting with drag & drop from spellbook or macro UI
 - Universal "Press to Bind" system: keyboard, mouse, scroll wheel, MMO mouse
   - Capture any combo: Ctrl+F1, Shift+Numpad5, Alt+Right Click, etc.
@@ -59,8 +61,9 @@ adapts itself at login:
 - Aura indicators:
   - Debuffs (HARMFUL): up to 4 icons with stack count badges, centered row
   - HOTs/shields (player-cast only): up to 4 icons with stack badges, centered row
-  - Tracked buffs: add any spell (e.g. Thorns) from the Auras tab by dragging it
-    from your spellbook; it shows in the HoT row when you cast it
+  - Tracked buffs: add any spell (e.g. Thorns) from the Buffs tab by dragging it
+    from your spellbook, or type a buff's ID or name; it shows in the HoT row
+    when you cast it
   - "+N" indicator for other healers' HOTs/shields on the target
   - Stack badges: dark background, gold text, red at 5+ stacks
 - Screen auras (Auras tab): icons, bars or drawings anywhere on screen while a

@@ -187,16 +187,35 @@ VB.FOREVER_HEAL_BUFF_BASE_IDS = {
     974,   -- Earth Shield
     33763, -- Lifebloom (BCC only; ignored where the ID does not exist)
     33076, -- Prayer of Mending (BCC only)
-    401859, -- Prayer of Mending (Forever: level 40 talent)
+    -- Added by WoW Forever (rank 1 IDs; the other ranks are found by name).
+    -- From Wowhead's Forever healer guides and tooltips, 2026-12-04.
+    401859,  -- Prayer of Mending (Holy priest talent, level 40)
+    1277462, -- Contingency Plan (Gnome priest racial, ward on an ally)
+    408120,  -- Wild Growth (Restoration druid talent, level 40)
+    408521,  -- Riptide (Restoration shaman talent, level 40)
+    1310911, -- Light's Vigil (Holy paladin talent, level 40)
+    1328548, -- Oath of Light (Holy paladin talent)
 }
 
--- Forever's Prayer of Mending: the ward left on the target has its own ID per
--- rank, different from the spell cast, so the spellbook walk below cannot find
--- it. Listed only on Forever: on Retail the same numbers may be other spells.
--- Wowhead (Forever), 2026-12-04; not yet seen in game.
+-- Forever buffs whose aura on the ally has an ID of its own, different from
+-- the spell cast, so the spellbook walk below cannot find them. Listed only on
+-- Forever: on Retail the same numbers may be other spells.
+-- Wowhead (Forever), 2026-12-04; none of these seen in game yet.
 VB.FOREVER_HEAL_BUFF_AURA_IDS = {
+    -- Prayer of Mending
     401877, 1240848, 1240849,   -- ward, ranks 1-3 ("lasts 30 sec after each jump")
     401863, 1313379, 1313381,   -- ward variant ("lasts until cancelled")
+    -- Divine Aegis (Discipline talent): the absorb left by critical heals
+    431624,
+    -- Contingency Plan: the absorb and the heal over time it triggers, ranks 1-5
+    1277456, 1277457, 1277458, 1277459, 1277460,
+    1277463, 1277464, 1277465, 1277466, 1277467,
+    1277663,
+    -- Light's Vigil: the mark waiting for Holy Shock, ranks 1-3
+    1310909, 1311593, 1311597,
+    -- Echo of Light (level 40, no tooltip text yet: assumed to be the Holy
+    -- priest heal over time, as on Retail)
+    1328198,
 }
 
 -- Filled at login: localized spell name -> true
@@ -277,10 +296,14 @@ function VB:BuildCustomBuffSets()
     end
 end
 
--- Returns true when added, false when the spell (any rank) is already tracked.
-function VB:AddCustomBuff(spellID)
+-- Returns true when added, false when already tracked: the spell in any rank,
+-- or, with exactID, that very ID only. A buff can have an ID of its own under
+-- the same name as the spell that casts it (Light's Vigil on Forever: cast
+-- 1310911, buff 1310909), so an ID typed by hand must not be turned down
+-- because the spell is in the list already.
+function VB:AddCustomBuff(spellID, exactID)
     if type(spellID) ~= "number" or not VB.customBuffs then return false end
-    local name = VB:GetSpellName(spellID)
+    local name = not exactID and VB:GetSpellName(spellID) or nil
     for _, id in ipairs(VB.customBuffs) do
         if id == spellID or (name and VB:GetSpellName(id) == name) then return false end
     end

@@ -179,17 +179,41 @@ end
 -------------------------------------------------
 local buttonCount = 0
 
-function VB:GetOrCreateUnitButton(unit, index)
-    local key = unit
-    if VB.unitButtons[key] then
-        VB.unitButtons[key].unit = unit
-        VB.unitButtons[key]:SetAttribute("unit", unit)
-        return VB.unitButtons[key]
-    end
+-- One box per unit token, for good (see "Boxes during combat" in Core.lua)
+function VB:GetOrCreateUnitButton(unit)
+    local button = VB.unitButtons[unit]
+    if button then return button end
     buttonCount = buttonCount + 1
-    local button = VB:CreateUnitButton(unit, buttonCount)
-    VB.unitButtons[key] = button
+    button = VB:CreateUnitButton(unit, buttonCount)
+    VB:RefreshButtonOnShow(button)
+    VB.unitButtons[unit] = button
     return button
+end
+
+-- Redraw a box for whoever is behind its unit token now. Nothing here is
+-- protected, so it also runs in combat. The aura rows are only rebuilt when the
+-- unit really changed (or cannot be told): rebuilding makes the icons flicker.
+function VB:RefreshButtonUnit(button, forceAuras)
+    local unit = button.unit
+    if not unit or not VB:SafeBool(UnitExists(unit)) then return end
+    local ok, guid = pcall(UnitGUID, unit)
+    -- Secret check first: comparing a secret value, even to nil, raises
+    if not ok or (issecretvalue and issecretvalue(guid)) then guid = nil end
+    local rebuild = forceAuras or guid == nil or guid ~= button._vbGUID
+    button._vbGUID = guid
+    VB:UpdateUnitButton(button)
+    VB:UpdateThreat(button)
+    if rebuild then
+        for _, key in ipairs({ "debuffContainer", "buffContainer", "dispelRing" }) do
+            local container = button[key]
+            if container then pcall(container.UpdateAllAuras, container) end
+        end
+    end
+end
+
+-- The client shows boxes by itself (state drivers): draw them at that moment
+function VB:RefreshButtonOnShow(button)
+    button:HookScript("OnShow", function(self) VB:RefreshButtonUnit(self, true) end)
 end
 
 -------------------------------------------------

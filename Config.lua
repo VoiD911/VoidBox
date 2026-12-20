@@ -1319,6 +1319,85 @@ function VB:CreateAppearanceTab()
 end
 
 -------------------------------------------------
+-- A spell typed by hand: ID or name (Buffs and Auras tabs)
+-------------------------------------------------
+
+-- Procs are states, not spells the player casts: the client cannot find
+-- them by name, so a few common ones are listed by ID (wowhead, Forever,
+-- 2026-10-02) and matched against their localized name.
+-- Same name across classes (Clearcasting), so the player's class goes first.
+local KNOWN_PROCS = {
+    DRUID = { 16870 },            -- Clearcasting
+    MAGE = { 12536 },             -- Clearcasting
+    SHAMAN = { 16246 },           -- Clearcasting
+    ROGUE = { 457342, 467735 },   -- Clearcasting
+}
+local function KnownProcIDs()
+    local list = {}
+    for _, id in ipairs(KNOWN_PROCS[VB.playerClass] or {}) do list[#list + 1] = id end
+    for class, ids in pairs(KNOWN_PROCS) do
+        if class ~= VB.playerClass then
+            for _, id in ipairs(ids) do list[#list + 1] = id end
+        end
+    end
+    return list
+end
+
+local function SameName(name, text)
+    return type(name) == "string" and name:lower() == text:lower()
+end
+
+-- ID of an aura up right now on me or my target (readable out of combat)
+local function FindAuraByName(text, filters)
+    for _, unit in ipairs({ "player", "target" }) do
+        for _, filter in ipairs(filters) do
+            for _, a in ipairs(VB:GetAuras(unit, filter)) do
+                local ok, match = pcall(function() return SameName(a.name, text) and a.spellId end)
+                local id = ok and match and VB:SafeSpellId(match)
+                if id then return id end
+            end
+        end
+    end
+    return nil
+end
+
+function VB:ResolveSpellInput(text)
+    local id = tonumber(text)
+    if id then return id end
+
+    -- 1. Spells the client knows (spellbook, cache)
+    if C_Spell and C_Spell.GetSpellInfo then
+        local ok, info = pcall(C_Spell.GetSpellInfo, text)
+        if ok and type(info) == "table" and info.spellID then return info.spellID end
+    end
+    -- 2. Spellbook, ignoring case
+    local found
+    VB:ForEachKnownSpell(function(spellID, name)
+        if not found and SameName(name or VB:GetSpellName(spellID), text) then found = spellID end
+    end)
+    if found then return found end
+    -- 3. Auras up right now
+    found = FindAuraByName(text, { "HELPFUL", "HARMFUL" })
+    if found then return found end
+    -- 4. Known procs
+    for _, spellID in ipairs(KnownProcIDs()) do
+        if SameName(VB:GetSpellName(spellID), text) then return spellID end
+    end
+    return nil
+end
+
+-- Same for a buff to track. A buff up right now comes first: it gives the ID
+-- of the buff itself, which the spell of that name may not share.
+-- Second return: true when the ID is the buff's, to be taken as it is.
+function VB:ResolveBuffInput(text)
+    local id = tonumber(text)
+    if id then return id, true end
+    id = FindAuraByName(text, { "HELPFUL" })
+    if id then return id, true end
+    return VB:ResolveSpellInput(text), false
+end
+
+-------------------------------------------------
 -- Debuffs Tab
 -------------------------------------------------
 function VB:CreateDebuffsTab()
@@ -1370,8 +1449,9 @@ function VB:CreateDebuffsTab()
     help:SetText(VB.L["CUSTOM_BUFFS_HELP"])
 
     local dropZone = CreateFrame("Button", nil, content, "BackdropTemplate")
-    dropZone:SetSize(460, 40)
-    dropZone:SetPoint("TOPLEFT", 5, -100 - shift)
+    dropZone:SetSize(235, 40)
+    -- Under the help text, whose height depends on the language
+    dropZone:SetPoint("TOPLEFT", help, "BOTTOMLEFT", 0, -8)
     dropZone:SetBackdrop({
         bgFile = "Interface\\Buttons\\WHITE8x8",
         edgeFile = "Interface\\Buttons\\WHITE8x8",
@@ -1383,19 +1463,53 @@ function VB:CreateDebuffsTab()
     dropText:SetPoint("CENTER")
     dropText:SetText("|cFFAAAAFF" .. VB.L["CUSTOM_BUFFS_DROP"] .. "|r")
 
+    local function addBuff(spellID, exactID)
+        -- pcall: a number far out of range makes the client raise
+        local ok, name = pcall(VB.GetSpellName, VB, spellID)
+        if not ok or not name then
+            VB:Print(VB.L["SCREEN_AURA_UNKNOWN"])
+        elseif not VB:AddCustomBuff(spellID, exactID) then
+            VB:Print(VB.L["CUSTOM_BUFFS_ALREADY"]:format(name))
+        end
+    end
+
     -- Drop, or click while holding a spell on the cursor
     local function acceptCursorSpell()
         local spellID = VB:GetCursorSpell()
         if spellID then
-            VB:AddCustomBuff(spellID)
+            addBuff(spellID)
             ClearCursor()
         end
     end
     dropZone:SetScript("OnReceiveDrag", acceptCursorSpell)
     dropZone:SetScript("OnClick", acceptCursorSpell)
 
+    -- Or type it: the way to a buff whose ID is not the spell's
+    local input = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
+    input:SetSize(120, 22)
+    input:SetPoint("BOTTOMLEFT", dropZone, "BOTTOMRIGHT", 18, 0)
+    input:SetAutoFocus(false)
+    local inputLabel = content:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    inputLabel:SetPoint("BOTTOMLEFT", input, "TOPLEFT", -3, 2)
+    inputLabel:SetText(VB.L["CUSTOM_BUFFS_INPUT"])
+
+    local addBtn = CreateFrame("Button", nil, content, "UIPanelButtonTemplate")
+    addBtn:SetSize(80, 22)
+    addBtn:SetPoint("LEFT", input, "RIGHT", 6, 0)
+    addBtn:SetText(VB.L["SCREEN_AURA_ADD"])
+
+    local function submitInput()
+        local text = strtrim(input:GetText() or "")
+        input:SetText("")
+        input:ClearFocus()
+        if text ~= "" then addBuff(VB:ResolveBuffInput(text)) end
+    end
+    addBtn:SetScript("OnClick", submitInput)
+    input:SetScript("OnEnterPressed", submitInput)
+    input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
     local scrollFrame = CreateFrame("ScrollFrame", nil, content, "UIPanelScrollFrameTemplate")
-    scrollFrame:SetPoint("TOPLEFT", 5, -150 - shift)
+    scrollFrame:SetPoint("TOPLEFT", dropZone, "BOTTOMLEFT", 0, -10)
     scrollFrame:SetPoint("BOTTOMRIGHT", -30, 10)
     local scrollChild = CreateFrame("Frame", nil, scrollFrame)
     scrollChild:SetSize(440, 300)
@@ -1459,9 +1573,10 @@ function VB:RefreshCustomBuffsList()
     for i, spellID in ipairs(VB.customBuffs or {}) do
         local slot = GetOrCreateCustomBuffSlot(i)
         slot:SetPoint("TOPLEFT", scrollChild, "TOPLEFT", 0, -yOffset)
-        -- Name without rank: every rank of the spell is tracked
+        -- Name without rank: every rank of the spell is tracked. With the ID,
+        -- since a spell and its buff can be listed under the same name.
         slot.nameText:SetText("|cFF00FF00" .. (VB:GetSpellName(spellID)
-            or VB.L["DISPLAY_UNKNOWN_SPELL"]) .. "|r")
+            or VB.L["DISPLAY_UNKNOWN_SPELL"]) .. "|r |cFF888888(" .. spellID .. ")|r")
         slot.icon:SetTexture(VB:GetSpellIcon(spellID))
         slot.buffIndex = i
         slot:Show()
@@ -1579,62 +1694,6 @@ function VB:CreateScreenAurasTab()
         VB:RefreshScreenAurasTab()
     end
 
-    -- Procs are states, not spells the player casts: the client cannot find
-    -- them by name, so a few common ones are listed by ID (wowhead, Forever,
-    -- 2026-10-02) and matched against their localized name.
-    -- Same name across classes (Clearcasting), so the player's class goes first.
-    local KNOWN_PROCS = {
-        DRUID = { 16870 },            -- Clearcasting
-        MAGE = { 12536 },             -- Clearcasting
-        SHAMAN = { 16246 },           -- Clearcasting
-        ROGUE = { 457342, 467735 },   -- Clearcasting
-    }
-    local function KnownProcIDs()
-        local list = {}
-        for _, id in ipairs(KNOWN_PROCS[VB.playerClass] or {}) do list[#list + 1] = id end
-        for class, ids in pairs(KNOWN_PROCS) do
-            if class ~= VB.playerClass then
-                for _, id in ipairs(ids) do list[#list + 1] = id end
-            end
-        end
-        return list
-    end
-
-    local function ResolveInput(text)
-        local id = tonumber(text)
-        if id then return id end
-        local wanted = text:lower()
-        local function same(name)
-            return type(name) == "string" and name:lower() == wanted
-        end
-
-        -- 1. Spells the client knows (spellbook, cache)
-        if C_Spell and C_Spell.GetSpellInfo then
-            local ok, info = pcall(C_Spell.GetSpellInfo, text)
-            if ok and type(info) == "table" and info.spellID then return info.spellID end
-        end
-        -- 2. Spellbook, ignoring case
-        local found
-        VB:ForEachKnownSpell(function(spellID, name)
-            if not found and same(name or VB:GetSpellName(spellID)) then found = spellID end
-        end)
-        if found then return found end
-        -- 3. Auras up right now on me or my target (readable out of combat)
-        for _, unit in ipairs({ "player", "target" }) do
-            for _, filter in ipairs({ "HELPFUL", "HARMFUL" }) do
-                for _, a in ipairs(VB:GetAuras(unit, filter)) do
-                    local ok, match = pcall(function() return same(a.name) and a.spellId end)
-                    if ok and match then return match end
-                end
-            end
-        end
-        -- 4. Known procs
-        for _, spellID in ipairs(KnownProcIDs()) do
-            if same(VB:GetSpellName(spellID)) then return spellID end
-        end
-        return nil
-    end
-
     local input = CreateFrame("EditBox", nil, content, "InputBoxTemplate")
     input:SetSize(130, 22)
     input:SetPoint("TOPLEFT", 12, -62)
@@ -1649,7 +1708,7 @@ function VB:CreateScreenAurasTab()
         local text = strtrim(input:GetText() or "")
         input:SetText("")
         input:ClearFocus()
-        if text ~= "" then AddSpell(ResolveInput(text)) end
+        if text ~= "" then AddSpell(VB:ResolveSpellInput(text)) end
     end
     addBtn:SetScript("OnClick", SubmitInput)
     input:SetScript("OnEnterPressed", SubmitInput)

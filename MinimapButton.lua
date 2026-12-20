@@ -17,10 +17,20 @@ local vbBroker = LDB:NewDataObject("VoidBox", {
     OnClick = function(self, button)
         if button == "LeftButton" then
             if VB.frames.main then
+                if InCombatLockdown() then
+                    -- These frames hold secure buttons: the client would refuse
+                    VB:Print(VB.L["NOT_IN_COMBAT"])
+                    return
+                end
+                -- The click decides from here, not "Hide when solo"
+                VB:SetVisibility(VB.frames.main, nil)
                 if VB.frames.main:IsShown() then
                     VB.frames.main:Hide()
                     if VB.frames.handle then VB.frames.handle:Hide() end
-                    if VB.frames.tankFrame then VB.frames.tankFrame:Hide() end
+                    if VB.frames.tankFrame then
+                        VB:SetVisibility(VB.frames.tankFrame, nil)
+                        VB.frames.tankFrame:Hide()
+                    end
                     VB:Print(VB.L["MINIMAP_FRAMES_HIDDEN"])
                 else
                     VB.frames.main:Show()
